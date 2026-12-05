@@ -12,8 +12,11 @@ export class AppointmentService {
 
 export class InMemoryAppointmentRepository implements AppointmentRepository {
   private readonly appointments = new Map<string, Appointment>();
+  
   async list() { return [...this.appointments.values()]; }
+  
   async findById(id: string) { return this.appointments.get(id) ?? null; }
+  
   async create(input: CreateAppointmentInput) {
     const now = new Date().toISOString();
     const appointment: Appointment = {
@@ -26,11 +29,13 @@ export class InMemoryAppointmentRepository implements AppointmentRepository {
     this.appointments.set(appointment.id, appointment);
     return appointment;
   }
+  
   async update(id: string, input: UpdateAppointmentInput) {
     const current = this.appointments.get(id); if (!current) return null;
     const defined = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
     const appointment = { ...current, ...defined, updatedAt: new Date().toISOString() };
     this.appointments.set(id, appointment); return appointment;
   }
+
   async delete(id: string) { return this.appointments.delete(id); }
 }

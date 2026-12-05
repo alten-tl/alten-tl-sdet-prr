@@ -24,11 +24,14 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       const item = await service.findById(id);
       return item ? response(200, item) : notFound();
     }
+
     if (event.httpMethod === 'POST' && !id) return response(201, await service.create(createAppointmentSchema.parse(body())));
+    
     if (event.httpMethod === 'PUT' && id) {
       const item = await service.update(id, updateAppointmentSchema.parse(body()));
       return item ? response(200, item) : notFound();
     }
+    
     if (event.httpMethod === 'DELETE' && id) return (await service.delete(id)) ? response(204, null) : notFound();
     return response(405, { message: 'Method not allowed' });
   } catch (error) {
@@ -36,14 +39,17 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       console.warn(`[400] Malformed JSON body on ${event.httpMethod} ${event.path ?? ''}: ${error.message}`);
       return response(400, { message: 'Invalid request', details: `Malformed JSON body: ${error.message}` });
     }
+
     if (error instanceof ZodError) {
       console.warn(`[400] Validation failed on ${event.httpMethod} ${event.path ?? ''}: ${JSON.stringify(error.issues)}`);
       return response(400, { message: 'Invalid request', details: error.issues });
     }
+
     if ((error as { code?: string })?.code === '23505') {
       console.warn(`[409] Duplicate vehicle VIN/license plate: ${(error as Error).message}`);
       return response(409, { message: 'Duplicate vehicle license plate or VIN' });
     }
+    
     console.error('[500] Unhandled error', error);
     return response(500, { message: 'Internal server error' });
   }
