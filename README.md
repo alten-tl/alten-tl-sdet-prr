@@ -15,7 +15,7 @@ npm run dev
 ```
 
 ## Database automotive_appointments
-![alt text](image.png)
+![alt text](/docs/schemma_db.png "Database schema")
 
 DBeaver visualization of the database schema.
 
