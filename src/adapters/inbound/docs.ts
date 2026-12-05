@@ -1,7 +1,7 @@
-import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { buildOpenApiDocument } from './openapi';
+import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
+import { buildOpenApiDocument } from "./openapi";
 
-const SWAGGER_UI_VERSION = '5';
+const SWAGGER_UI_VERSION = "5";
 
 const html = `<!doctype html>
 <html lang="en">
@@ -17,10 +17,25 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
-export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
-  if (event.httpMethod !== 'GET') return { statusCode: 405, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Method not allowed' }) };
-  if (event.path?.endsWith('/openapi.json')) {
-    return { statusCode: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildOpenApiDocument()) };
+export async function handler(
+  event: APIGatewayProxyEvent,
+): Promise<APIGatewayProxyResult> {
+  if (event.httpMethod !== "GET")
+    return {
+      statusCode: 405,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "Method not allowed" }),
+    };
+  if (event.path?.endsWith("/openapi.json")) {
+    return {
+      statusCode: 200,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(buildOpenApiDocument()),
+    };
   }
-  return { statusCode: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: html };
+  return {
+    statusCode: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+    body: html,
+  };
 }
