@@ -1,0 +1,32 @@
+service: local-lambda-crud-api
+
+frameworkVersion: '4'
+useDotenv: true
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'local'}
+  region: us-east-1
+  environment:
+    DATABASE_URL: ${env:DATABASE_URL, 'postgres://app:app@localhost:5432/crud_api'}
+    NODE_OPTIONS: '--enable-source-maps'
+
+functions:
+  productsApi:
+    handler: src/adapters/inbound/lambda.handler
+    events:
+      - http:
+          path: products
+          method: any
+      - http:
+          path: products/{id}
+          method: any
+
+plugins:
+  - serverless-offline
+
+package:
+  patterns:
+    - '!tests/**'
+    - '!coverage/**'
