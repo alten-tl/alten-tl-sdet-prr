@@ -44,6 +44,13 @@ export class SlotUnavailableError extends Error {
   }
 }
 
+export class AppointmentAlreadyCancelledError extends Error {
+  constructor() {
+    super("Appointment already cancelled");
+    this.name = "AppointmentAlreadyCancelledError";
+  }
+}
+
 interface CreateAppointmentBase {
   vehicle: Omit<Vehicle, "id">;
   date: string;
@@ -75,5 +82,10 @@ export interface AppointmentRepository {
     id: string,
     input: UpdateAppointmentInput,
   ): Promise<Appointment | null>;
-  delete(id: string): Promise<boolean>;
+  /**
+   * Logical cancellation: sets status to DISABLED and refreshes updatedAt.
+   * Returns null when the appointment does not exist and throws
+   * AppointmentAlreadyCancelledError when it is already DISABLED.
+   */
+  cancel(id: string): Promise<Appointment | null>;
 }

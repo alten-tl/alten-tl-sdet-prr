@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   APPOINTMENT_DURATION_MINUTES,
   Appointment,
+  AppointmentAlreadyCancelledError,
   AppointmentRepository,
   CreateAppointmentInput,
   Customer,
@@ -27,8 +28,8 @@ export class AppointmentService {
   update(id: string, input: UpdateAppointmentInput) {
     return this.repository.update(id, input);
   }
-  delete(id: string) {
-    return this.repository.delete(id);
+  cancel(id: string) {
+    return this.repository.cancel(id);
   }
 }
 
@@ -122,7 +123,18 @@ export class InMemoryAppointmentRepository implements AppointmentRepository {
     return appointment;
   }
 
-  async delete(id: string) {
-    return this.appointments.delete(id);
+  async cancel(id: string) {
+    const current = this.appointments.get(id);
+    if (!current) return null;
+    if (current.status === "DISABLED") {
+      throw new AppointmentAlreadyCancelledError();
+    }
+    const cancelled: Appointment = {
+      ...current,
+      status: "DISABLED",
+      updatedAt: new Date().toISOString(),
+    };
+    this.appointments.set(id, cancelled);
+    return cancelled;
   }
 }

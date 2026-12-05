@@ -23,13 +23,14 @@ The API is available at `http://localhost:3000/api/v1/appointments`.
 
 ## Endpoints
 
-| Method | Path                       | Description                                    | Success |
-| ------ | -------------------------- | ---------------------------------------------- | ------- |
-| GET    | `/api/v1/appointments`     | List appointments                              | 200     |
-| GET    | `/api/v1/appointments/:id` | Get an appointment                             | 200     |
-| POST   | `/api/v1/appointments`     | Book an appointment (new or existing customer) | 201     |
-| PUT    | `/api/v1/appointments/:id` | Update `date`, `time`, `comments` or `status`  | 200     |
-| DELETE | `/api/v1/appointments/:id` | Delete an appointment                          | 204     |
+| Method | Path                              | Description                                         | Success |
+| ------ | --------------------------------- | --------------------------------------------------- | ------- |
+| GET    | `/api/v1/appointments`            | List appointments                                   | 200     |
+| GET    | `/api/v1/appointments/:id`        | Get an appointment                                  | 200     |
+| POST   | `/api/v1/appointments`            | Book an appointment (new or existing customer)      | 201     |
+| PUT    | `/api/v1/appointments/:id`        | Update `date`, `time`, `comments` or `status`       | 200     |
+| POST   | `/api/v1/appointments/:id/cancel` | Cancel an appointment (`status` becomes `DISABLED`) | 200     |
+| DELETE | `/api/v1/appointments/:id`        | Delete an appointment (logical: same as cancel)     | 204     |
 
 Request/response schemas, validation rules and error responses are in the [API documentation](#api-documentation).
 
@@ -59,33 +60,6 @@ curl -X POST http://localhost:3000/api/v1/appointments \
     "time": "10:00"
   }'
 ```
-
-### Availability rules
-
-The agenda is global: every appointment lasts **30 minutes** (from `time` up to, but not including, `time + 30 min`) and two `ENABLED` appointments cannot overlap, whatever the customer or vehicle.
-
-- `14:30` blocks `14:30`–`15:00`: booking `14:15`, `14:30` or `14:45` is rejected; `14:00` and `15:00` are allowed.
-- `DISABLED` appointments do not occupy time.
-- `PUT` applies the same rule when it changes `date` or `time`, or sets `status` back to `ENABLED`.
-
-| Status                                       | When                                                         |
-| -------------------------------------------- | ------------------------------------------------------------ |
-| 400                                          | Invalid body, or both/neither of `customerId` and `customer` |
-| 404                                          | `customerId` does not exist                                  |
-| 409 `Time slot already booked`               | The interval overlaps another `ENABLED` appointment          |
-| 409 `Duplicate vehicle license plate or VIN` | The license plate belongs to another vehicle                 |
-
-A rejected booking stores nothing (no customer, vehicle or appointment).
-
-### Update
-
-```bash
-curl -X PUT http://localhost:3000/api/v1/appointments/<id> \
-  -H 'content-type: application/json' \
-  -d '{ "status": "DISABLED" }'
-```
-
-`status` is `ENABLED` (default) or `DISABLED`.
 
 ## API documentation
 

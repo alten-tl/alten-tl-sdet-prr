@@ -124,15 +124,37 @@ export function buildOpenApiDocument() {
     },
   });
   registry.registerPath({
+    method: "post",
+    path: `${base}/{id}/cancel`,
+    tags,
+    summary: "Cancel an appointment",
+    description:
+      "Sets `status` to DISABLED and refreshes `updatedAt`; the record is kept and its time slot is released. The request body is ignored.",
+    request: { params: idParam },
+    responses: {
+      200: {
+        description: "Cancelled appointment (status DISABLED)",
+        ...json(appointmentResponseSchema),
+      },
+      400: error("Invalid appointment id"),
+      404: error("Appointment not found"),
+      409: error("Appointment already cancelled"),
+      500: error("Internal server error"),
+    },
+  });
+  registry.registerPath({
     method: "delete",
     path: `${base}/{id}`,
     tags,
-    summary: "Delete an appointment",
+    summary: "Delete an appointment (logical delete)",
+    description:
+      "Logical delete: behaves exactly like `POST /api/v1/appointments/{id}/cancel`. The appointment is kept with status DISABLED (a later GET returns it) and the response has no body.",
     request: { params: idParam },
     responses: {
-      204: { description: "Deleted" },
+      204: { description: "Cancelled (kept as DISABLED)" },
       400: error("Invalid appointment id"),
       404: error("Appointment not found"),
+      409: error("Appointment already cancelled"),
       500: error("Internal server error"),
     },
   });

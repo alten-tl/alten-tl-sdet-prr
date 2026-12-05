@@ -5,14 +5,24 @@ import type { APIGatewayProxyEvent } from "aws-lambda";
 process.env.DATABASE_URL ??=
   "postgres://app:app@localhost:5432/automotive_appointments";
 
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+afterAll(async () => {
+  await pool.end();
+});
+/** Appointments can only be cancelled through the API, so tests remove their rows directly. */
+const purge = (ids: string[]) =>
+  pool.query("DELETE FROM appointment WHERE id = ANY($1::uuid[])", [ids]);
+
 const event = (
   httpMethod: string,
   body?: unknown,
   id?: string,
   query?: Record<string, string>,
+  path = `/api/v1/appointments${id ? `/${id}` : ""}`,
 ) =>
   ({
     httpMethod,
+    path,
     body: body ? JSON.stringify(body) : null,
     pathParameters: id ? { id } : null,
     queryStringParameters: query ?? null,
@@ -31,31 +41,37 @@ const payload = (date = "2026-12-15") => {
 };
 
 describe("appointments handler + PostgreSQL (requires npm run db:up)", () => {
-  it("creates, reads, updates and deletes an appointment", async () => {
+  it("creates, reads, updates and deletes (logically) an appointment", async () => {
     const { handler } = await import("../../src/adapters/inbound/lambda");
     const created = await handler(event("POST", payload()));
     expect(created.statusCode).toBe(201);
     const appointment = JSON.parse(created.body);
-    expect(appointment).toMatchObject({
-      date: "2026-12-15",
-      time: "09:30",
-      status: "ENABLED",
-    });
+    try {
+      expect(appointment).toMatchObject({
+        date: "2026-12-15",
+        time: "09:30",
+        status: "ENABLED",
+      });
 
-    const read = await handler(event("GET", undefined, appointment.id));
-    expect(JSON.parse(read.body).vehicle.vin).toBe(appointment.vehicle.vin);
+      const read = await handler(event("GET", undefined, appointment.id));
+      expect(JSON.parse(read.body).vehicle.vin).toBe(appointment.vehicle.vin);
 
-    const updated = await handler(
-      event("PUT", { status: "DISABLED" }, appointment.id),
-    );
-    expect(JSON.parse(updated.body).status).toBe("DISABLED");
+      const updated = await handler(
+        event("PUT", { comments: "updated" }, appointment.id),
+      );
+      expect(JSON.parse(updated.body).comments).toBe("updated");
 
-    expect(
-      (await handler(event("DELETE", undefined, appointment.id))).statusCode,
-    ).toBe(204);
-    expect(
-      (await handler(event("GET", undefined, appointment.id))).statusCode,
-    ).toBe(404);
+      expect(
+        (await handler(event("DELETE", undefined, appointment.id))).statusCode,
+      ).toBe(204);
+      const afterDelete = await handler(
+        event("GET", undefined, appointment.id),
+      );
+      expect(afterDelete.statusCode).toBe(200);
+      expect(JSON.parse(afterDelete.body).status).toBe("DISABLED");
+    } finally {
+      await purge([appointment.id]);
+    }
   });
 
   it("rejects an invalid payload with 400", async () => {
@@ -114,14 +130,12 @@ describe("appointments handler + PostgreSQL (requires npm run db:up)", () => {
       );
       expect(invalid.statusCode).toBe(400);
     } finally {
-      await handler(event("DELETE", undefined, target.id));
-      await handler(event("DELETE", undefined, other.id));
+      await purge([target.id, other.id]);
     }
   });
 });
 
 describe("booking for a customer and overlap rules (requires npm run db:up)", () => {
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const created: string[] = [];
   const call = async (...args: Parameters<typeof event>) => {
     const { handler } = await import("../../src/adapters/inbound/lambda");
@@ -152,10 +166,8 @@ describe("booking for a customer and overlap rules (requires npm run db:up)", ()
     Number((await pool.query(sql, params)).rows[0].count);
 
   afterEach(async () => {
-    for (const id of created.splice(0)) await call("DELETE", undefined, id);
-  });
-  afterAll(async () => {
-    await pool.end();
+    const ids = created.splice(0);
+    if (ids.length) await purge(ids);
   });
 
   it("books for an existing customer without creating another one", async () => {
@@ -280,5 +292,130 @@ describe("booking for a customer and overlap rules (requires npm run db:up)", ()
     const res = await call("POST", dup);
     expect(res.status).toBe(409);
     expect(res.body.message).toBe("Duplicate vehicle license plate or VIN");
+  });
+});
+
+describe("cancelling appointments (requires npm run db:up)", () => {
+  const created: string[] = [];
+  const call = async (...args: Parameters<typeof event>) => {
+    const { handler } = await import("../../src/adapters/inbound/lambda");
+    const res = await handler(event(...args));
+    return {
+      status: res.statusCode,
+      body: res.body ? JSON.parse(res.body) : null,
+    };
+  };
+  const cancel = (id: string, method = "POST") =>
+    call(method, undefined, id, undefined, `/api/v1/appointments/${id}/cancel`);
+  const unique = () =>
+    `${Date.now()}${Math.floor(Math.random() * 100000)}`.slice(-12);
+  const book = async (date: string, time: string) => {
+    const s = unique();
+    const res = await call("POST", {
+      customer: { name: `Cancel ${s}`, timezone: "America/Bogota" },
+      vehicle: { vin: `1HGCM${s}`.padEnd(17, "0"), licensePlate: s.slice(-8) },
+      date,
+      time,
+    });
+    expect(res.status).toBe(201);
+    created.push(res.body.id);
+    return res.body;
+  };
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+
+  afterEach(async () => {
+    const ids = created.splice(0);
+    if (ids.length) await purge(ids);
+  });
+
+  it("cancels an appointment: DISABLED, refreshed updatedAt, nothing else changes", async () => {
+    const appointment = await book("2032-07-01", "10:00");
+    await wait();
+
+    const res = await cancel(appointment.id);
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("DISABLED");
+    expect(Date.parse(res.body.updatedAt)).toBeGreaterThan(
+      Date.parse(appointment.updatedAt),
+    );
+    expect(res.body).toEqual({
+      ...appointment,
+      status: "DISABLED",
+      updatedAt: res.body.updatedAt,
+    });
+    expect((await call("GET", undefined, appointment.id)).body).toEqual(
+      res.body,
+    );
+  });
+
+  it("returns 409 when it is already cancelled and leaves updatedAt alone", async () => {
+    const appointment = await book("2032-07-02", "10:00");
+    const first = await cancel(appointment.id);
+    await wait();
+
+    const second = await cancel(appointment.id);
+
+    expect(second.status).toBe(409);
+    expect(second.body.message).toBe("Appointment already cancelled");
+    expect((await call("GET", undefined, appointment.id)).body.updatedAt).toBe(
+      first.body.updatedAt,
+    );
+  });
+
+  it("returns 404 for an unknown id, 400 for a malformed id and 405 for other methods", async () => {
+    expect((await cancel("6f1b1f0e-0000-4000-8000-000000000000")).status).toBe(
+      404,
+    );
+    expect((await cancel("not-a-uuid")).status).toBe(400);
+    const appointment = await book("2032-07-03", "10:00");
+    expect((await cancel(appointment.id, "PUT")).status).toBe(405);
+    expect((await cancel(appointment.id, "GET")).status).toBe(405);
+  });
+
+  it("DELETE is logical: 204, the record stays DISABLED, repeating it gives 409", async () => {
+    const appointment = await book("2032-07-04", "10:00");
+    await wait();
+
+    expect((await call("DELETE", undefined, appointment.id)).status).toBe(204);
+
+    const kept = await call("GET", undefined, appointment.id);
+    expect(kept.status).toBe(200);
+    expect(kept.body.status).toBe("DISABLED");
+    expect(Date.parse(kept.body.updatedAt)).toBeGreaterThan(
+      Date.parse(appointment.updatedAt),
+    );
+    const again = await call("DELETE", undefined, appointment.id);
+    expect(again.status).toBe(409);
+    expect(again.body.message).toBe("Appointment already cancelled");
+    expect(
+      (await call("DELETE", undefined, "6f1b1f0e-0000-4000-8000-000000000000"))
+        .status,
+    ).toBe(404);
+  });
+
+  it("frees the time and keeps the cancelled appointment in the list", async () => {
+    const appointment = await book("2032-07-05", "10:00");
+    await cancel(appointment.id);
+
+    await book("2032-07-05", "10:00");
+
+    const listed = await call("GET", undefined, undefined, {
+      date: "2032-07-05",
+    });
+    const statuses = Object.fromEntries(
+      listed.body.map((a: { id: string; status: string }) => [a.id, a.status]),
+    );
+    expect(statuses[appointment.id]).toBe("DISABLED");
+    expect(Object.values(statuses).sort()).toEqual(["DISABLED", "ENABLED"]);
+  });
+
+  it("two simultaneous cancels give one 200 and one 409", async () => {
+    const appointment = await book("2032-07-06", "10:00");
+    const [x, y] = await Promise.all([
+      cancel(appointment.id),
+      cancel(appointment.id),
+    ]);
+    expect([x.status, y.status].sort()).toEqual([200, 409]);
   });
 });

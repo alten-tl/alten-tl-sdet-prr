@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AppointmentAlreadyCancelledError,
   CustomerNotFoundError,
   SlotUnavailableError,
 } from "../src/domain/appointment";
@@ -21,17 +22,17 @@ const valid = {
 };
 
 describe("AppointmentService", () => {
-  it("creates, reads, updates and deletes an appointment", async () => {
+  it("creates, reads, updates and cancels an appointment", async () => {
     const service = new AppointmentService(new InMemoryAppointmentRepository());
     const created = await service.create(createAppointmentSchema.parse(valid));
     expect(created.status).toBe("ENABLED");
     expect(created.customer.name).toBe("Ana Pérez");
     expect(await service.findById(created.id)).toEqual(created);
     expect(
-      (await service.update(created.id, { status: "DISABLED" }))?.status,
-    ).toBe("DISABLED");
-    expect(await service.delete(created.id)).toBe(true);
-    expect(await service.findById(created.id)).toBeNull();
+      (await service.update(created.id, { comments: "updated" }))?.comments,
+    ).toBe("updated");
+    expect((await service.cancel(created.id))?.status).toBe("DISABLED");
+    expect((await service.findById(created.id))?.status).toBe("DISABLED");
   });
 });
 
@@ -265,5 +266,76 @@ describe("createAppointmentSchema customer reference", () => {
     expect(
       createAppointmentSchema.safeParse({ ...base, customerId: "123" }).success,
     ).toBe(false);
+  });
+});
+
+describe("cancelling an appointment", () => {
+  const setup = async (time = "14:30", date = "2026-12-10") => {
+    const service = new AppointmentService(new InMemoryAppointmentRepository());
+    const appointment = await service.create(
+      createAppointmentSchema.parse({ ...valid, date, time }),
+    );
+    return { service, appointment };
+  };
+
+  it("sets DISABLED, refreshes updatedAt and keeps every other field", async () => {
+    const { service, appointment } = await setup();
+    await new Promise((r) => setTimeout(r, 5));
+
+    const cancelled = await service.cancel(appointment.id);
+
+    expect(cancelled?.status).toBe("DISABLED");
+    expect(Date.parse(cancelled!.updatedAt)).toBeGreaterThan(
+      Date.parse(appointment.updatedAt),
+    );
+    expect(cancelled).toEqual({
+      ...appointment,
+      status: "DISABLED",
+      updatedAt: cancelled!.updatedAt,
+    });
+    expect(cancelled!.createdAt).toBe(appointment.createdAt);
+  });
+
+  it("rejects cancelling twice and does not touch updatedAt", async () => {
+    const { service, appointment } = await setup();
+    const first = await service.cancel(appointment.id);
+
+    await expect(service.cancel(appointment.id)).rejects.toBeInstanceOf(
+      AppointmentAlreadyCancelledError,
+    );
+    expect((await service.findById(appointment.id))?.updatedAt).toBe(
+      first!.updatedAt,
+    );
+  });
+
+  it("returns null for an unknown appointment", async () => {
+    const { service } = await setup();
+    expect(
+      await service.cancel("6f1b1f0e-0000-4000-8000-000000000000"),
+    ).toBeNull();
+  });
+
+  it("frees the time so it can be booked again", async () => {
+    const { service, appointment } = await setup();
+    await service.cancel(appointment.id);
+    await expect(
+      service.create(
+        createAppointmentSchema.parse({
+          ...valid,
+          vehicle: { vin: "1HGCM82630000000X", licensePlate: "P2" },
+          date: "2026-12-10",
+          time: "14:30",
+        }),
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it("keeps the cancelled appointment in the list", async () => {
+    const { service, appointment } = await setup();
+    await service.cancel(appointment.id);
+    const listed = await service.list({ date: "2026-12-10" });
+    expect(listed.map((a) => [a.id, a.status])).toEqual([
+      [appointment.id, "DISABLED"],
+    ]);
   });
 });

@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("appointments API: create, list and delete", async ({ request }) => {
+test("appointments API: create, list and delete (logical)", async ({
+  request,
+}) => {
   const suffix = Date.now().toString().slice(-8);
   const created = await request.post("/api/v1/appointments", {
     data: {
@@ -24,6 +26,10 @@ test("appointments API: create, list and delete", async ({ request }) => {
   expect((await request.delete(`/api/v1/appointments/${id}`)).status()).toBe(
     204,
   );
+  // Logical delete: the record is kept as DISABLED.
+  const kept = await request.get(`/api/v1/appointments/${id}`);
+  expect(kept.status()).toBe(200);
+  expect((await kept.json()).status).toBe("DISABLED");
 });
 
 test("appointments API: overlap is rejected and an existing customer can book again", async ({
@@ -78,4 +84,44 @@ test("appointments API: overlap is rejected and an existing customer can book ag
   } finally {
     for (const id of ids) await request.delete(`/api/v1/appointments/${id}`);
   }
+});
+
+test("appointments API: cancel an appointment", async ({ request }) => {
+  const suffix = Date.now().toString().slice(-8);
+  const created = await request.post("/api/v1/appointments", {
+    data: {
+      customer: { name: "E2E Cancel", timezone: "America/Bogota" },
+      vehicle: {
+        vin: `E2C${suffix}`.padEnd(17, "0"),
+        licensePlate: `C${suffix}`,
+      },
+      date: "2032-08-01",
+      time: "09:00",
+    },
+  });
+  expect(created.status()).toBe(201);
+  const appointment = await created.json();
+  const url = `/api/v1/appointments/${appointment.id}`;
+
+  const cancelled = await request.post(`${url}/cancel`);
+  expect(cancelled.status()).toBe(200);
+  const body = await cancelled.json();
+  expect(body.status).toBe("DISABLED");
+  expect(body.createdAt).toBe(appointment.createdAt);
+  expect(Date.parse(body.updatedAt)).toBeGreaterThan(
+    Date.parse(appointment.updatedAt),
+  );
+
+  const again = await request.post(`${url}/cancel`);
+  expect(again.status()).toBe(409);
+  expect((await again.json()).message).toBe("Appointment already cancelled");
+
+  expect((await request.get(url)).status()).toBe(200);
+  expect(
+    (
+      await request.post(
+        "/api/v1/appointments/6f1b1f0e-0000-4000-8000-000000000000/cancel",
+      )
+    ).status(),
+  ).toBe(404);
 });

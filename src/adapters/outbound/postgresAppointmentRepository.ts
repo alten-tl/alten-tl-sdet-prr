@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import {
   Appointment,
+  AppointmentAlreadyCancelledError,
   AppointmentRepository,
   AppointmentStatus,
   CreateAppointmentInput,
@@ -170,10 +171,15 @@ export class PostgresAppointmentRepository implements AppointmentRepository {
     }
   }
 
-  async delete(id: string) {
-    return (
-      (await this.pool.query("DELETE FROM appointment WHERE id = $1", [id]))
-        .rowCount === 1
+  async cancel(id: string) {
+    // One conditional UPDATE keeps it atomic: of two simultaneous cancels only one matches.
+    const result = await this.pool.query(
+      "UPDATE appointment SET status = 'DISABLED', updated_at = now() WHERE id = $1 AND status = 'ENABLED'",
+      [id],
     );
+    const appointment = await this.findById(id);
+    if (!appointment) return null;
+    if (result.rowCount === 0) throw new AppointmentAlreadyCancelledError();
+    return appointment;
   }
 }
