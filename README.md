@@ -1,4 +1,76 @@
-# Local Lambda CRUD API
+# Automotive Inspection Appointment Application
 
-A local REST API that emulates an AWS Lambda CRUD backend without API Gateway. The HTTP adapter is provided by **Serverless Framework Offline** and the persistence adapter uses local PostgreSQL (Docker Compose).
+A local REST API for managing automotive inspection appointments. It emulates an AWS Lambda CRUD backend without API Gateway. The HTTP adapter is provided by **Serverless Framework Offline**, and the persistence adapter uses the local `automotive_appointments` PostgreSQL database through Docker Compose.
 
+
+## Quick start
+
+Requires Node.js 20+ and Docker.
+
+```bash
+npm install
+cp .env.example .env
+npm run db:up
+npm run dev
+```
+
+## Database automotive_appointments
+![alt text](image.png)
+
+DBeaver visualization of the database schema.
+
+The API is available at `http://localhost:3000/api/v1/appointments`.
+
+## Endpoints
+
+| Method | Path | Description | Success |
+|---|---|---|---|
+| GET | `/api/v1/appointments` | List appointments | 200 |
+| GET | `/api/v1/appointments/:id` | Get an appointment | 200 |
+| POST | `/api/v1/appointments` | Create an appointment (and its customer/vehicle) | 201 |
+| PUT | `/api/v1/appointments/:id` | Update `date`, `time`, `comments` or `status` | 200 |
+| DELETE | `/api/v1/appointments/:id` | Delete an appointment | 204 |
+
+Errors: `400` invalid id or payload, `404` appointment not found, `409` duplicate vehicle VIN/license plate, `405` unsupported method.
+
+### Create
+
+```bash
+curl -X POST http://localhost:3000/api/v1/appointments \
+  -H 'content-type: application/json' \
+  -d '{
+    "customer": { "name": "Ana Pérez", "timezone": "America/Bogota", "address": "Calle 1 # 2-3" },
+    "vehicle": { "vin": "1HGCM82633A004352", "licensePlate": "ABC123", "color": "Red", "year": 2020, "model": "Accord" },
+    "date": "2026-12-15",
+    "time": "09:30",
+    "comments": "First inspection"
+  }'
+```
+
+Validation rules:
+
+- `date`: real calendar date, `YYYY-MM-DD`. `time`: `HH:MM` (24h).
+- `customer.timezone`: valid IANA timezone (e.g. `America/Bogota`).
+- `vehicle.vin`: 17 characters, no `I`, `O` or `Q`; VIN and license plate are stored in uppercase.
+- Unknown fields are rejected.
+
+### Update
+
+```bash
+curl -X PUT http://localhost:3000/api/v1/appointments/<id> \
+  -H 'content-type: application/json' \
+  -d '{ "status": "DISABLED" }'
+```
+
+`status` is `ENABLED` (default) or `DISABLED`.
+
+## Tests
+
+```bash
+npm test                  # unit (Vitest)
+npm run test:integration  # Jest + PostgreSQL (needs npm run db:up)
+npm run test:e2e          # Playwright; starts the API if it is not running
+npm run test:all
+```
+
+Run `npx playwright install` once before the first e2e run. Lint with `npm run lint`.

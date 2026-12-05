@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     container_name: local-lambda-crud-postgres
     environment:
-      POSTGRES_DB: crud_api
+      POSTGRES_DB: automotive_appointments
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
     ports:
@@ -12,7 +12,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d crud_api"]
+      test: ["CMD-SHELL", "pg_isready -U app -d automotive_appointments"]
       interval: 5s
       timeout: 5s
       retries: 10
