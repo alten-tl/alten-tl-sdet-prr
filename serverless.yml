@@ -22,6 +22,15 @@ functions:
       - http:
           path: api/v1/appointments/{id}
           method: any
+  docsApi:
+    handler: src/adapters/inbound/docs.handler
+    events:
+      - http:
+          path: api/docs
+          method: any
+      - http:
+          path: api/docs/openapi.json
+          method: any
 
 plugins:
   - serverless-offline
