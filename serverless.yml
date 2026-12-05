@@ -1,6 +1,6 @@
 service: automotive-appointments
 
-frameworkVersion: '4'
+frameworkVersion: "4"
 useDotenv: true
 
 provider:
@@ -10,7 +10,7 @@ provider:
   region: us-east-1
   environment:
     DATABASE_URL: ${env:DATABASE_URL, 'postgres://app:app@localhost:5432/automotive_appointments'}
-    NODE_OPTIONS: '--enable-source-maps'
+    NODE_OPTIONS: "--enable-source-maps"
 
 functions:
   appointmentsApi:
@@ -41,5 +41,5 @@ custom:
 
 package:
   patterns:
-    - '!tests/**'
-    - '!coverage/**'
+    - "!tests/**"
+    - "!coverage/**"

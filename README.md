@@ -2,7 +2,6 @@
 
 A local REST API for managing automotive inspection appointments. It emulates an AWS Lambda CRUD backend without API Gateway. The HTTP adapter is provided by **Serverless Framework Offline**, and the persistence adapter uses the local `automotive_appointments` PostgreSQL database through Docker Compose.
 
-
 ## Quick start
 
 Requires Node.js 20+ and Docker.
@@ -15,6 +14,7 @@ npm run dev
 ```
 
 ## Database automotive_appointments
+
 ![alt text](/docs/schemma_db.png "Database schema")
 
 DBeaver visualization of the database schema.
@@ -23,13 +23,13 @@ The API is available at `http://localhost:3000/api/v1/appointments`.
 
 ## Endpoints
 
-| Method | Path | Description | Success |
-|---|---|---|---|
-| GET | `/api/v1/appointments` | List appointments | 200 |
-| GET | `/api/v1/appointments/:id` | Get an appointment | 200 |
-| POST | `/api/v1/appointments` | Create an appointment (and its customer/vehicle) | 201 |
-| PUT | `/api/v1/appointments/:id` | Update `date`, `time`, `comments` or `status` | 200 |
-| DELETE | `/api/v1/appointments/:id` | Delete an appointment | 204 |
+| Method | Path                       | Description                                      | Success |
+| ------ | -------------------------- | ------------------------------------------------ | ------- |
+| GET    | `/api/v1/appointments`     | List appointments                                | 200     |
+| GET    | `/api/v1/appointments/:id` | Get an appointment                               | 200     |
+| POST   | `/api/v1/appointments`     | Create an appointment (and its customer/vehicle) | 201     |
+| PUT    | `/api/v1/appointments/:id` | Update `date`, `time`, `comments` or `status`    | 200     |
+| DELETE | `/api/v1/appointments/:id` | Delete an appointment                            | 204     |
 
 Request/response schemas, validation rules and error responses are in the [API documentation](#api-documentation).
 
