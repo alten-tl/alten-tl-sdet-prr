@@ -1,4 +1,5 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { afterAll, afterEach, describe, expect, it, jest } from "@jest/globals";
+import { Pool } from "pg";
 import type { APIGatewayProxyEvent } from "aws-lambda";
 
 process.env.DATABASE_URL ??=
@@ -116,5 +117,168 @@ describe("appointments handler + PostgreSQL (requires npm run db:up)", () => {
       await handler(event("DELETE", undefined, target.id));
       await handler(event("DELETE", undefined, other.id));
     }
+  });
+});
+
+describe("booking for a customer and overlap rules (requires npm run db:up)", () => {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const created: string[] = [];
+  const call = async (...args: Parameters<typeof event>) => {
+    const { handler } = await import("../../src/adapters/inbound/lambda");
+    const res = await handler(event(...args));
+    return {
+      status: res.statusCode,
+      body: res.body ? JSON.parse(res.body) : null,
+    };
+  };
+  const unique = () =>
+    `${Date.now()}${Math.floor(Math.random() * 100000)}`.slice(-12);
+  const booking = (date: string, time: string, ref: object = {}) => {
+    const s = unique();
+    return {
+      customer: { name: `Overlap ${s}`, timezone: "America/Bogota" },
+      vehicle: { vin: `1HGCM${s}`.padEnd(17, "0"), licensePlate: s.slice(-8) },
+      date,
+      time,
+      ...ref,
+    };
+  };
+  const book = async (date: string, time: string, ref?: object) => {
+    const res = await call("POST", booking(date, time, ref));
+    if (res.status === 201) created.push(res.body.id);
+    return res;
+  };
+  const count = async (sql: string, params: unknown[] = []) =>
+    Number((await pool.query(sql, params)).rows[0].count);
+
+  afterEach(async () => {
+    for (const id of created.splice(0)) await call("DELETE", undefined, id);
+  });
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("books for an existing customer without creating another one", async () => {
+    const first = await book("2032-05-10", "10:00");
+    const before = await count("SELECT count(*) FROM customer");
+
+    const second = await book("2032-05-10", "10:30", {
+      customer: undefined,
+      customerId: first.body.customer.id,
+    });
+
+    expect(second.status).toBe(201);
+    expect(second.body.customer.id).toBe(first.body.customer.id);
+    expect(await count("SELECT count(*) FROM customer")).toBe(before);
+  });
+
+  it("returns 404 for an unknown customerId and persists nothing", async () => {
+    const attempt = booking("2032-05-11", "10:00", {
+      customer: undefined,
+      customerId: "6f1b1f0e-0000-4000-8000-000000000000",
+    });
+    const res = await call("POST", attempt);
+    expect(res.status).toBe(404);
+    expect(res.body.message).toBe("Customer not found");
+    expect(
+      await count("SELECT count(*) FROM vehicle WHERE vin = $1", [
+        attempt.vehicle.vin,
+      ]),
+    ).toBe(0);
+  });
+
+  it.each([
+    [
+      "both customerId and customer",
+      { customerId: "6f1b1f0e-0000-4000-8000-000000000000" },
+    ],
+    ["a non-UUID customerId", { customer: undefined, customerId: "123" }],
+    ["neither", { customer: undefined }],
+  ])("returns 400 when the request has %s", async (_name, ref) => {
+    expect(
+      (await call("POST", booking("2032-05-12", "10:00", ref))).status,
+    ).toBe(400);
+  });
+
+  it.each(["10:00", "10:15", "10:29", "09:45", "09:31"])(
+    "returns 409 and stores nothing when %s overlaps an existing 10:00 appointment",
+    async (time) => {
+      await book("2032-05-13", "10:00");
+      const attempt = booking("2032-05-13", time);
+      const res = await call("POST", attempt);
+
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe("Time slot already booked");
+      expect(
+        await count("SELECT count(*) FROM vehicle WHERE vin = $1", [
+          attempt.vehicle.vin,
+        ]),
+      ).toBe(0);
+      expect(
+        await count("SELECT count(*) FROM customer WHERE name = $1", [
+          attempt.customer.name,
+        ]),
+      ).toBe(0);
+    },
+  );
+
+  it("allows back-to-back appointments", async () => {
+    await book("2032-05-14", "10:00");
+    expect((await book("2032-05-14", "10:30")).status).toBe(201);
+    expect((await book("2032-05-14", "09:30")).status).toBe(201);
+  });
+
+  it("rejects an overlap across midnight", async () => {
+    await book("2032-05-15", "23:45");
+    expect((await book("2032-05-16", "00:00")).status).toBe(409);
+  });
+
+  it("lets a DISABLED appointment free its time", async () => {
+    const first = await book("2032-05-17", "10:00");
+    await call("PUT", { status: "DISABLED" }, first.body.id);
+    expect((await book("2032-05-17", "10:00")).status).toBe(201);
+  });
+
+  it("applies the same rule on PUT", async () => {
+    const a = await book("2032-05-18", "10:00");
+    const b = await book("2032-05-18", "12:00");
+
+    const moved = await call("PUT", { time: "10:15" }, b.body.id);
+    expect(moved.status).toBe(409);
+    expect((await call("GET", undefined, b.body.id)).body.time).toBe("12:00");
+
+    await call("PUT", { status: "DISABLED" }, a.body.id);
+    await book("2032-05-18", "10:00");
+    expect((await call("PUT", { status: "ENABLED" }, a.body.id)).status).toBe(
+      409,
+    );
+
+    expect((await call("PUT", { comments: "ok" }, b.body.id)).status).toBe(200);
+    expect(
+      (await call("PUT", { date: "2032-05-18", time: "12:00" }, b.body.id))
+        .status,
+    ).toBe(200);
+  });
+
+  it("accepts only one of two simultaneous bookings for the same or overlapping time", async () => {
+    for (const [t1, t2] of [
+      ["11:00", "11:00"],
+      ["14:00", "14:15"],
+    ]) {
+      const [x, y] = await Promise.all([
+        book("2032-05-19", t1),
+        book("2032-05-19", t2),
+      ]);
+      expect([x.status, y.status].sort()).toEqual([201, 409]);
+    }
+  });
+
+  it("keeps the duplicate vehicle conflict distinct from the slot conflict", async () => {
+    const first = await book("2032-05-20", "10:00");
+    const dup = booking("2032-05-20", "12:00");
+    dup.vehicle.licensePlate = first.body.vehicle.licensePlate;
+    const res = await call("POST", dup);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toBe("Duplicate vehicle license plate or VIN");
   });
 });

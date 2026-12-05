@@ -27,13 +27,36 @@ export interface Appointment {
   updatedAt: string;
 }
 
-export interface CreateAppointmentInput {
-  customer: Omit<Customer, "id">;
+/** Every appointment occupies [time, time + duration). Keep in sync with database/init.sql. */
+export const APPOINTMENT_DURATION_MINUTES = 30;
+
+export class CustomerNotFoundError extends Error {
+  constructor() {
+    super("Customer not found");
+    this.name = "CustomerNotFoundError";
+  }
+}
+
+export class SlotUnavailableError extends Error {
+  constructor() {
+    super("Time slot already booked");
+    this.name = "SlotUnavailableError";
+  }
+}
+
+interface CreateAppointmentBase {
   vehicle: Omit<Vehicle, "id">;
   date: string;
   time: string;
   comments?: string;
 }
+
+/** Book for an existing customer (`customerId`) or create a new one (`customer`). */
+export type CreateAppointmentInput = CreateAppointmentBase &
+  (
+    | { customerId: string; customer?: undefined }
+    | { customer: Omit<Customer, "id">; customerId?: undefined }
+  );
 export interface UpdateAppointmentInput {
   date?: string;
   time?: string;

@@ -3,6 +3,10 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { Pool } from "pg";
 import { AppointmentService } from "../../application/appointmentService";
 import {
+  CustomerNotFoundError,
+  SlotUnavailableError,
+} from "../../domain/appointment";
+import {
   appointmentIdSchema,
   createAppointmentSchema,
   updateAppointmentSchema,
@@ -79,6 +83,20 @@ export async function handler(
         message: "Invalid request",
         details: error.issues,
       });
+    }
+
+    if (error instanceof CustomerNotFoundError) {
+      console.warn(
+        `[404] ${error.message} on ${event.httpMethod} ${event.path ?? ""}`,
+      );
+      return response(404, { message: error.message });
+    }
+
+    if (error instanceof SlotUnavailableError) {
+      console.warn(
+        `[409] ${error.message} on ${event.httpMethod} ${event.path ?? ""}`,
+      );
+      return response(409, { message: error.message });
     }
 
     if ((error as { code?: string })?.code === "23505") {

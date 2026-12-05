@@ -5,7 +5,9 @@ import {
   AppointmentRepository,
   AppointmentStatus,
   CreateAppointmentInput,
+  CustomerNotFoundError,
   ListAppointmentsFilter,
+  SlotUnavailableError,
   UpdateAppointmentInput,
 } from "../../domain/appointment";
 
@@ -62,6 +64,14 @@ const mapRow = (r: AppointmentRow): Appointment => ({
   updatedAt: r.updated_at.toISOString(),
 });
 
+/** PostgreSQL exclusion_violation raised by ex_appointment_no_overlap. */
+const EXCLUSION_VIOLATION = "23P01";
+
+const translateError = (error: unknown) =>
+  (error as { code?: string })?.code === EXCLUSION_VIOLATION
+    ? new SlotUnavailableError()
+    : error;
+
 export class PostgresAppointmentRepository implements AppointmentRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -88,17 +98,30 @@ export class PostgresAppointmentRepository implements AppointmentRepository {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const { customer, vehicle } = input;
-      const customerId = randomUUID();
-      await client.query(
-        "INSERT INTO customer (id, name, timezone, address) VALUES ($1, $2, $3, $4)",
-        [
-          customerId,
-          customer.name,
-          customer.timezone,
-          customer.address ?? null,
-        ],
-      );
+      const { vehicle } = input;
+
+      let customerId: string;
+      if (input.customerId !== undefined) {
+        const found = await client.query(
+          "SELECT 1 FROM customer WHERE id = $1",
+          [input.customerId],
+        );
+        if (found.rowCount === 0) throw new CustomerNotFoundError();
+        customerId = input.customerId;
+      } else {
+        const customer = input.customer as NonNullable<typeof input.customer>;
+        customerId = randomUUID();
+        await client.query(
+          "INSERT INTO customer (id, name, timezone, address) VALUES ($1, $2, $3, $4)",
+          [
+            customerId,
+            customer.name,
+            customer.timezone,
+            customer.address ?? null,
+          ],
+        );
+      }
+
       const v = await client.query<{ id: string }>(
         `INSERT INTO vehicle (id, vin, license_plate, color, year, model) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (vin) DO UPDATE SET license_plate = EXCLUDED.license_plate, color = EXCLUDED.color, year = EXCLUDED.year, model = EXCLUDED.model
@@ -128,19 +151,23 @@ export class PostgresAppointmentRepository implements AppointmentRepository {
       await client.query("COMMIT");
       return (await this.findById(id)) as Appointment;
     } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw translateError(error);
     } finally {
       client.release();
     }
   }
 
   async update(id: string, input: UpdateAppointmentInput) {
-    const result = await this.pool.query(
-      "UPDATE appointment SET date = COALESCE($2, date), time = COALESCE($3, time), comments = COALESCE($4, comments), status = COALESCE($5, status), updated_at = now() WHERE id = $1",
-      [id, input.date, input.time, input.comments, input.status],
-    );
-    return result.rowCount === 1 ? this.findById(id) : null;
+    try {
+      const result = await this.pool.query(
+        "UPDATE appointment SET date = COALESCE($2, date), time = COALESCE($3, time), comments = COALESCE($4, comments), status = COALESCE($5, status), updated_at = now() WHERE id = $1",
+        [id, input.date, input.time, input.comments, input.status],
+      );
+      return result.rowCount === 1 ? this.findById(id) : null;
+    } catch (error) {
+      throw translateError(error);
+    }
   }
 
   async delete(id: string) {

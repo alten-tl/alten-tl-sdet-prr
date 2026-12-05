@@ -30,3 +30,10 @@ CREATE TABLE appointment (
 CREATE INDEX idx_appointment_customer ON appointment(customer_id);
 CREATE INDEX idx_appointment_vehicle  ON appointment(vehicle_id);
 CREATE INDEX idx_appointment_schedule ON appointment(date, time);
+
+-- Global agenda: every appointment lasts 30 minutes, [time, time + 30 min).
+-- Two ENABLED appointments can never overlap (also under concurrent requests).
+ALTER TABLE appointment ADD CONSTRAINT ex_appointment_no_overlap
+  EXCLUDE USING gist (
+    tsrange(date + time, date + time + interval '30 minutes') WITH &&
+  ) WHERE (status = 'ENABLED');

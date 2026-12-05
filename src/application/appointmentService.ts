@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
+  APPOINTMENT_DURATION_MINUTES,
   Appointment,
   AppointmentRepository,
   CreateAppointmentInput,
+  Customer,
+  CustomerNotFoundError,
   ListAppointmentsFilter,
+  SlotUnavailableError,
   UpdateAppointmentInput,
+  Vehicle,
 } from "../domain/appointment";
 
 export class AppointmentService {
@@ -27,8 +32,29 @@ export class AppointmentService {
   }
 }
 
+const DURATION_MS = APPOINTMENT_DURATION_MINUTES * 60_000;
+const startOf = (date: string, time: string) =>
+  Date.parse(`${date}T${time}:00Z`);
+
 export class InMemoryAppointmentRepository implements AppointmentRepository {
   private readonly appointments = new Map<string, Appointment>();
+  private readonly customers = new Map<string, Customer>();
+  private readonly vehiclesByVin = new Map<string, Vehicle>();
+
+  /** Mirrors the database rule: ENABLED appointments cannot overlap. */
+  private assertSlotFree(date: string, time: string, ignoreId?: string) {
+    const start = startOf(date, time);
+    for (const other of this.appointments.values()) {
+      if (other.id === ignoreId || other.status !== "ENABLED") continue;
+      const otherStart = startOf(other.date, other.time);
+      if (
+        start < otherStart + DURATION_MS &&
+        otherStart < start + DURATION_MS
+      ) {
+        throw new SlotUnavailableError();
+      }
+    }
+  }
 
   async list(filter?: ListAppointmentsFilter) {
     const all = [...this.appointments.values()];
@@ -40,11 +66,33 @@ export class InMemoryAppointmentRepository implements AppointmentRepository {
   }
 
   async create(input: CreateAppointmentInput) {
+    // Validate everything before storing anything, so a failure persists nothing.
+    const existing =
+      input.customerId !== undefined
+        ? this.customers.get(input.customerId)
+        : undefined;
+    if (input.customerId !== undefined && !existing) {
+      throw new CustomerNotFoundError();
+    }
+    this.assertSlotFree(input.date, input.time);
+
+    const customer: Customer = existing ?? {
+      id: randomUUID(),
+      ...(input.customer as Omit<Customer, "id">),
+    };
+    this.customers.set(customer.id, customer);
+
+    const vehicle: Vehicle = {
+      id: this.vehiclesByVin.get(input.vehicle.vin)?.id ?? randomUUID(),
+      ...input.vehicle,
+    };
+    this.vehiclesByVin.set(vehicle.vin, vehicle);
+
     const now = new Date().toISOString();
     const appointment: Appointment = {
       id: randomUUID(),
-      customer: { id: randomUUID(), ...input.customer },
-      vehicle: { id: randomUUID(), ...input.vehicle },
+      customer,
+      vehicle,
       date: input.date,
       time: input.time,
       comments: input.comments,
@@ -62,11 +110,14 @@ export class InMemoryAppointmentRepository implements AppointmentRepository {
     const defined = Object.fromEntries(
       Object.entries(input).filter(([, v]) => v !== undefined),
     );
-    const appointment = {
+    const appointment: Appointment = {
       ...current,
       ...defined,
       updatedAt: new Date().toISOString(),
     };
+    if (appointment.status === "ENABLED") {
+      this.assertSlotFree(appointment.date, appointment.time, id);
+    }
     this.appointments.set(id, appointment);
     return appointment;
   }

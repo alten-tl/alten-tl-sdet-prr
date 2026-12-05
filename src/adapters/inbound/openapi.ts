@@ -29,12 +29,9 @@ export const appointmentResponseSchema = z
 const errorResponseSchema = z
   .object({
     message: z.string().openapi({ example: "Invalid request" }),
-    details: z
-      .unknown()
-      .optional()
-      .openapi({
-        description: "Zod issues (array) or a malformed-JSON message (string)",
-      }),
+    details: z.unknown().optional().openapi({
+      description: "Zod issues (array) or a malformed-JSON message (string)",
+    }),
   })
   .openapi("ErrorResponse");
 
@@ -76,12 +73,19 @@ export function buildOpenApiDocument() {
     method: "post",
     path: base,
     tags,
-    summary: "Create an appointment (and its customer and vehicle)",
+    summary: "Book an appointment for a new or an existing customer",
+    description:
+      "Send either `customerId` (existing customer) or `customer` (created with the appointment), never both. Every appointment lasts 30 minutes, from `time` up to but not including `time + 30 min`; a booking that overlaps another ENABLED appointment is rejected.",
     request: { body: { required: true, ...json(createAppointmentSchema) } },
     responses: {
       201: { description: "Created", ...json(appointmentResponseSchema) },
-      400: error("Invalid JSON body or validation failed"),
-      409: error("Duplicate vehicle license plate or VIN"),
+      400: error(
+        "Invalid JSON body or validation failed (including both or neither of customerId and customer)",
+      ),
+      404: error("Customer not found (unknown customerId)"),
+      409: error(
+        "Time slot already booked (overlaps another ENABLED appointment), or duplicate vehicle license plate or VIN. The message tells them apart",
+      ),
       500: error("Internal server error"),
     },
   });
@@ -103,6 +107,8 @@ export function buildOpenApiDocument() {
     path: `${base}/{id}`,
     tags,
     summary: "Update date, time, comments or status",
+    description:
+      "Changing `date` or `time`, or setting `status` back to ENABLED, is rejected with 409 when the 30-minute interval overlaps another ENABLED appointment.",
     request: {
       params: idParam,
       body: { required: true, ...json(updateAppointmentSchema) },
@@ -111,6 +117,9 @@ export function buildOpenApiDocument() {
       200: { description: "Updated", ...json(appointmentResponseSchema) },
       400: error("Invalid id, JSON body or validation failed"),
       404: error("Appointment not found"),
+      409: error(
+        "Time slot already booked (overlaps another ENABLED appointment)",
+      ),
       500: error("Internal server error"),
     },
   });
@@ -134,7 +143,7 @@ export function buildOpenApiDocument() {
       title: "Automotive Inspection Appointments API",
       version: "1.0.0",
       description:
-        "Any other HTTP method on these paths returns 405 with the ErrorResponse body.",
+        "Appointments last 30 minutes and cannot overlap (global agenda). Any other HTTP method on these paths returns 405 with the ErrorResponse body.",
     },
     servers: [{ url: "http://localhost:3000" }],
   });

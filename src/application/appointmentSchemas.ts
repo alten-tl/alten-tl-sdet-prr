@@ -73,15 +73,34 @@ export const vehicleSchema = z
   })
   .strict();
 
-export const createAppointmentSchema = z
+const bookingFields = {
+  vehicle: vehicleSchema,
+  date: dateSchema,
+  time: timeSchema,
+  comments: z.string().trim().max(1000).optional(),
+};
+
+/** Book for an existing customer. */
+const createForExistingCustomerSchema = z
   .object({
-    customer: customerSchema,
-    vehicle: vehicleSchema,
-    date: dateSchema,
-    time: timeSchema,
-    comments: z.string().trim().max(1000).optional(),
+    customerId: z.string().uuid().openapi({
+      description:
+        "Id of an existing customer (see `customer.id` in any appointment)",
+    }),
+    ...bookingFields,
   })
   .strict();
+
+/** Book for a new customer, created together with the appointment. */
+const createForNewCustomerSchema = z
+  .object({ customer: customerSchema, ...bookingFields })
+  .strict();
+
+/** Exactly one of `customerId` or `customer`. */
+export const createAppointmentSchema = z.union([
+  createForExistingCustomerSchema,
+  createForNewCustomerSchema,
+]);
 
 export const updateAppointmentSchema = z
   .object({
