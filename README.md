@@ -31,7 +31,7 @@ The API is available at `http://localhost:3000/api/v1/appointments`.
 | PUT | `/api/v1/appointments/:id` | Update `date`, `time`, `comments` or `status` | 200 |
 | DELETE | `/api/v1/appointments/:id` | Delete an appointment | 204 |
 
-Errors: `400` invalid id or payload, `404` appointment not found, `409` duplicate vehicle VIN/license plate, `405` unsupported method.
+Request/response schemas, validation rules and error responses are in the [API documentation](#api-documentation).
 
 ### Create
 
@@ -47,13 +47,6 @@ curl -X POST http://localhost:3000/api/v1/appointments \
   }'
 ```
 
-Validation rules:
-
-- `date`: real calendar date, `YYYY-MM-DD`. `time`: `HH:MM` (24h).
-- `customer.timezone`: valid IANA timezone (e.g. `America/Bogota`).
-- `vehicle.vin`: 17 characters, no `I`, `O` or `Q`; VIN and license plate are stored in uppercase.
-- Unknown fields are rejected.
-
 ### Update
 
 ```bash
@@ -63,6 +56,15 @@ curl -X PUT http://localhost:3000/api/v1/appointments/<id> \
 ```
 
 `status` is `ENABLED` (default) or `DISABLED`.
+
+## API documentation
+
+The OpenAPI 3 contract is generated from the same Zod schemas that validate requests, so it cannot drift from the API. With `npm run dev` running:
+
+- Swagger UI: http://localhost:3000/api/docs
+- OpenAPI JSON: http://localhost:3000/api/docs/openapi.json
+
+To import it into Insomnia or Postman, use **Import from URL** with the JSON address above.
 
 ## Tests
 
